@@ -1,0 +1,27 @@
+Indian Springs Estates: build sequence (concept test)
+
+Layout
+  Indian Springs Estates master plan, White Township, Indiana County, PA (sheet dated Nov 3, 2026), supplied by the
+  user for this test. Building footprints, roads, basins, lots and the property line were traced approximately from
+  the PDF and placed by matching its aerial backdrop to USGS imagery. The proposed grading in the film is schematic
+  (generated, not the design grading on the sheet).
+
+Imagery
+  USGS The National Map, "USGS Imagery Only" (basemap.nationalmap.gov), public domain. Fetched 2026-11-26
+  (export and cached tiles; URLs in data/grid.json and data/context.json).
+
+Terrain
+  USGS 3D Elevation Program (3DEP), bare-earth elevation (elevation.nationalmap.gov ImageServer), public domain.
+  Fetched 2026-11-26 (URL in data/grid.json). Shown with ×1.5 vertical exaggeration.
+
+Font
+  Barlow Condensed (Medium, SemiBold) by Jeremy Tribby, SIL Open Font License 1.1 (fonts/OFL.txt),
+  from github.com/google/fonts.
+
+Code
+  three.js r170, MIT License.
+  Lemo-Opuscar library render and audio tools (core/), MIT License.
+
+Sound
+  All music and sound effects were synthesised or physically modelled in code (core/audio/sfx.py, core/audio/pluck.py).
+  No samples, no voice.

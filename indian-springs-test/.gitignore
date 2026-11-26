@@ -1,0 +1,11 @@
+# Rebuilt by build.sh, or private to the user
+.venv/
+__pycache__/
+out/
+stills/
+events.json
+data/
+# the client's master plan sheet and its render: kept out of the repository
+plan/
+*.mp4
+poster.jpg
