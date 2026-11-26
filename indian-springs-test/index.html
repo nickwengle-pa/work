@@ -15,7 +15,7 @@ import { makePost } from '/core/three/post.js';
 
 // ---------- timing ----------
 const DUR = 35; window.DUR = DUR;
-const VEX = 3.0;                         // terrain vertical exaggeration (stated on screen)
+const VEX = 2.0;                         // terrain vertical exaggeration (stated on screen)
 const HB = 1.5, TREEX = 1.3;             // buildings and trees, exaggerated less
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const seg = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
@@ -45,15 +45,15 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadow
 uic.width = W; uic.height = H; const ui = uic.getContext('2d');
 const HAZE = new THREE.Color('#d9cdbb');
 const scene = new THREE.Scene(); scene.background = HAZE; scene.fog = new THREE.Fog(HAZE, 900, 3600);
-const camera = new THREE.PerspectiveCamera(40, W / H, 5, 15000);
+const camera = new THREE.PerspectiveCamera(46, W / H, 5, 15000);
 const post = makePost(renderer, scene, camera, W, H, { ssaa: 1, ao: false });
 post.dof.maxCoc = 6; post.bloom.strength = 0.6; post.bloom.radius = 0.55; post.bloom.threshold = 0.9;
 const VU = post.vig.uniforms; VU.amt.value = 0.42; VU.warm.value = 0.25; VU.sat.value = 0.92; VU.contrast.value = 0.12;
 
 // ---------- data ----------
 const J = async u => (await fetch(u)).json();
-const [tj, grid, blds, labels, ctx, trees, basins] = await Promise.all(['data/terrain.json', 'data/grid.json', 'data/buildings.json',
-  'data/labels.json', 'data/context.json', 'data/trees.json', 'data/basins.json'].map(J));
+const [tj, grid, blds, labels, ctx, trees, basins, stripes, lakes] = await Promise.all(['data/terrain.json', 'data/grid.json', 'data/buildings.json',
+  'data/labels.json', 'data/context.json', 'data/trees.json', 'data/basins.json', 'data/stripes.json', 'data/lake.json'].map(J));
 const tbuf = await (await fetch('data/terrain.bin')).arrayBuffer();
 const tl = new THREE.TextureLoader();
 const tex = async (u, srgb) => { const t = await tl.loadAsync(u); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -145,7 +145,7 @@ float sub = A.g * step(A.b, uBase) * step(0.0005, uBase);
 col = mix(col, toLin(vec3(0.66, 0.63, 0.57)) * (0.8 + 0.35 * vn(vXZ * 1.7)), sub);                     // gravel subbase
 float paved = A.g * step(A.b, uRoad) * step(0.0005, uRoad);
 col = mix(col, toLin(vec3(0.33, 0.335, 0.34) + 0.04 * n1), paved);                                    // asphalt
-col = mix(col, toLin(vec3(0.78, 0.77, 0.73)), paved * clamp(fwidth(A.g) * 5.0, 0.0, 1.0) * 0.85);     // curbs
+col = mix(col, toLin(vec3(0.86, 0.85, 0.81)), paved * clamp(fwidth(A.g) * 7.0, 0.0, 1.0));             // curbs
 float dash = texture2D(tD, vT).b * uStripe * step(0.5, fract((vXZ.x * 0.6 + vXZ.y * 0.8) * 0.16));
 col = mix(col, toLin(vec3(0.93, 0.82, 0.45)), dash * 0.55);                                            // centre stripe
 float line = C.g * uLineOn * step(fract(atan(vXZ.y - uCen.y, vXZ.x - uCen.x) / 6.28318 + 0.75), uLine);
@@ -266,17 +266,49 @@ function buildAt(t) {
   }
 }
 
-// ---------- stormwater: water rises in each dug basin ----------
+// ---------- water: the existing lake and the stormwater basins, one clear blue ----------
+const WATERMAT = new THREE.MeshStandardMaterial({ color: '#3b8fb8', roughness: 0.05, metalness: 0.3, transparent: true, opacity: 0.93 });
+for (const lk of lakes) {
+  const g = new THREE.ShapeGeometry(new THREE.Shape(lk.pts.map(([x, z]) => new THREE.Vector2(x, -z)))); g.rotateX(-Math.PI / 2);
+  const w = new THREE.Mesh(g, WATERMAT); w.position.y = Y(lk.level_m) + 0.4; w.receiveShadow = true; scene.add(w);
+}
 const WATER = basins.map(b => {
   const shape = new THREE.Shape(b.pts.map(([x, z]) => new THREE.Vector2(x, -z)));
   const g = new THREE.ShapeGeometry(shape); g.rotateX(-Math.PI / 2);
-  const w = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: '#2b5d66', roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.9 }));
+  const w = new THREE.Mesh(g, WATERMAT);
   w.receiveShadow = true; w.visible = false; scene.add(w);
   const ov = b.pts.flatMap(([x, z]) => [x, 0, z]); const og = new THREE.BufferGeometry(); og.setAttribute('position', new THREE.Float32BufferAttribute(ov, 3));
   const om = new THREE.LineBasicMaterial({ color: 0xffb35c, transparent: true, opacity: 0, toneMapped: false });
   const ol = new THREE.LineLoop(og, om); ol.position.y = Y(b.rim_m) + 0.8; ol.visible = false; scene.add(ol);
   return { w, b, ol, om };
 });
+const STR = { value: -1 };
+{
+  const pos = [], ord = [], col = [];
+  const ribbon = (pts, off, w, rgb) => {
+    for (let k = 0; k < pts.length - 1; k++) {
+      const [x1, z1, o1] = pts[k], [x2, z2, o2] = pts[k + 1];
+      const dx_ = x2 - x1, dz_ = z2 - z1, l = Math.hypot(dx_, dz_) || 1, nx = -dz_ / l, nz = dx_ / l;
+      const q = [[x1 + nx * (off - w / 2), z1 + nz * (off - w / 2), o1], [x1 + nx * (off + w / 2), z1 + nz * (off + w / 2), o1],
+                 [x2 + nx * (off - w / 2), z2 + nz * (off - w / 2), o2], [x2 + nx * (off + w / 2), z2 + nz * (off + w / 2), o2]];
+      for (const i of [0, 1, 2, 2, 1, 3]) { const [x, z, o] = q[i]; pos.push(x, hAt(aF, x, z) + 0.7, z); ord.push(o); col.push(...rgb); }
+    }
+  };
+  for (const pts of stripes) {
+    ribbon(pts, -0.55, 0.45, [1.0, 0.78, 0.22]); ribbon(pts, 0.55, 0.45, [1.0, 0.78, 0.22]);     // double yellow (widened to read)
+    ribbon(pts, -4.6, 0.5, [0.95, 0.95, 0.92]); ribbon(pts, 4.6, 0.5, [0.95, 0.95, 0.92]);        // white edge lines
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('ord', new THREE.Float32BufferAttribute(ord, 1));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const m = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 });
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uStr = STR;
+    sh.vertexShader = 'attribute float ord; varying float vOrd;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvOrd = ord;');
+    sh.fragmentShader = 'uniform float uStr; varying float vOrd;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vOrd > uStr) discard;');
+  };
+  const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; scene.add(mesh);
+}
 const fillAt = (o, t) => ss(seg(t, 19.0 + o * 0.9, 20.4 + o * 0.9));
 const basinC = (() => { const w = basins.filter(b => b.order <= 0.34); const ps = w.flatMap(b => b.pts);
   return ps.length ? [ps.reduce((s, p) => s + p[0], 0) / ps.length, ps.reduce((s, p) => s + p[1], 0) / ps.length] : [cx, cz]; })();
@@ -291,19 +323,19 @@ tyBase /= nb;
 const lake = labels.find(l => l.id === 'lake') || { x_m: cx, z_m: cz };
 // t, target x, target z, distance, azimuth (deg, camera side, clockwise from north), elevation (deg)
 const K = [
-  [0,     cx,       cz,       3300, 203, 63],
-  [5,     cx,       cz,       1550, 193, 42],
-  [8.75,  cx + 10,  cz,       1180, 182, 34],
-  [12.5,  cx - 110, cz + 40,  920,  170, 30],
-  [15,    cx + 30,  cz + 20,  840,  162, 28],
-  [17.5,  basinC[0], basinC[1], 700, 150, 40],
-  [19.5,  basinC[0] + 30, basinC[1] + 10, 680, 144, 38],
-  [21.25, cx + 60,  cz - 30,  680,  140, 31],
-  [23.2,  cx + 20,  cz + 20,  640,  136, 30],
-  [25,    cx + 20,  cz + 10,  600,  132, 29],
-  [27.5,  cx + 10,  cz,       700,  127, 31],
-  [30,    cx,       cz,       1050, 136, 36],
-  [35,    cx,       cz,       1750, 156, 46],
+  [0,     cx,        cz,        3200, 203, 62],
+  [5,     cx + 20,   cz,        2050, 192, 46],
+  [8.75,  cx + 10,   cz,        1700, 182, 40],
+  [12.5,  cx - 60,   cz + 30,   1350, 172, 36],
+  [15,    cx,        cz + 20,   1250, 164, 34],
+  [17.5,  basinC[0], basinC[1], 760,  150, 40],
+  [19.5,  basinC[0] + 30, basinC[1] + 10, 740, 144, 38],
+  [21.25, cx + 20,   cz,        1150, 140, 35],
+  [23.2,  cx,        cz + 10,   1050, 136, 34],
+  [25,    cx + 10,   cz,        1000, 132, 33],
+  [27.5,  cx + 20,   cz,        1100, 127, 34],
+  [30,    cx + 30,   cz,        1650, 136, 40],
+  [35,    cx + 30,   cz,        2300, 156, 48],
 ];
 const cr = (p0, p1, p2, p3, u) => 0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u);
 function camAt(t) {
@@ -400,7 +432,7 @@ function drawUI(t) {
   tagAt('t_il', '200', 'INDEPENDENT LIVING', ['il'], 26.4);
   txt('src1', 'Layout and grading from the master plan DWG (Nov 3, 2026) · buildings and grading shown for illustration', 46, H - 86,
       '500 27px BCM', 'rgba(240,234,224,0.85)', 1, 'left', true);
-  txt('src2', 'Imagery and terrain: USGS The National Map / 3DEP (public domain) · vertical ×3 terrain, ×1.5 buildings', 46, H - 48,
+  txt('src2', 'Imagery and terrain: USGS The National Map / 3DEP (public domain) · vertical ×2 terrain, ×1.5 buildings', 46, H - 48,
       '500 27px BCM', 'rgba(240,234,224,0.85)', 1, 'left', true);
 }
 window.TEXTS = t => { window.render(t); return texts; };
@@ -418,7 +450,7 @@ window.render = t => {
   for (const { w, b, ol, om } of WATER) { const f = fillAt(b.order, t); w.visible = f > 0.01; w.position.y = Y(lerp(b.bottom_m, b.pool_m, f));
     const d0 = 17.6 + b.order * 1.15; om.opacity = 0.9 * ss(seg(t, d0 - 0.2, d0 + 0.1)) * (1 - ss(seg(t, 19.6 + b.order * 0.9, 20.8 + b.order * 0.9))); ol.visible = om.opacity > 0.01; }
   U.uBase.value = seg(t, 21.4, 23.6) * 1.06; U.uRoad.value = seg(t, 21.9, 24.4) * 1.06; U.uRoadGlow.value = 1 - seg(t, 24.5, 25.3);
-  U.uStripe.value = ss(seg(t, 24.0, 24.9));
+  U.uStripe.value = 0; STR.value = t < 23.4 ? -1 : seg(t, 23.4, 25.0) * 1.05;
   U.uCL.value = seg(t, 21.3, 24.2) * 1.05; U.uCLOn.value = 1 - ss(seg(t, 24.6, 25.6));
   U.uLawn.value = ss(seg(t, 30.0, 31.9));
   placeTrees(TO, t); placeTrees(TN, t);

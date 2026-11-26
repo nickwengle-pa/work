@@ -8,6 +8,7 @@ writes data/terrain.bin  [existing][graded, basins not dug][basin dig depth][bas
        data/masks_d.png  R contour lines (index 1.0, 2 ft 0.5), G contour elevation (0..1), B road centrelines
        data/masks_e.png  R centreline draw order (0..1 from the entrances; 1 = never)
        data/trees.json   {old: [[x, z, h, cleared]], new: [[x, z, h]]}
+       data/stripes.json [[[x, z, order]...] per centreline];  data/lake.json [{pts, level_m}]
 The proposed surface interpolates the design contours (elevations from the sheet's labels) and blends into the
 existing USGS ground where there are no contours.
 """
@@ -26,6 +27,12 @@ MESH_NX = 480
 HEIGHT = {'townhouse': 9.5, 'villa': 7.0, 'greystone': 12.0, 'rosecliff': 8.0, 'building': 11.0, 'clubhouse': 8.0,
           'il': 14.0, 'commercial': 11.0, 'patio_th': 6.0}
 rng = np.random.default_rng(11)
+
+
+def area_centroid(v):
+    v = np.asarray(v, float); x, y = v[:, 0], v[:, 1]; x1, y1 = np.roll(x, -1), np.roll(y, -1)
+    cr = x * y1 - x1 * y; a = cr.sum() / 2
+    return [float(((x + x1) * cr).sum() / (6 * a)), float(((y + y1) * cr).sum() / (6 * a))]
 
 
 def main():
@@ -60,6 +67,24 @@ def main():
     P = E + w * (ndi.gaussian_filter(Pint, 1.2) - E)
     diff = (Pint - E)[(w > 0.95)]
     print('design contours vs USGS ground: median %.2f m, p5 %.2f, p95 %.2f' % (np.median(diff), *np.percentile(diff, [5, 95])))
+
+    # ---- parking lots: a plane per lot (paving mask minus the streets), slope capped at 5 % ----
+    pave_o = np.asarray(Image.open(os.path.join(DATA, 'masks_a.png')))[..., 1] > 128
+    pave = cv2.resize(pave_o.astype(np.uint8), (dw, dh), interpolation=cv2.INTER_NEAREST).astype(bool)
+    lots = cv2.morphologyEx(pave.astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+    n_l, lab_l = cv2.connectedComponents(lots)
+    lw = np.zeros_like(P); lh = np.zeros_like(P); nlev = 0
+    for i in range(1, n_l):
+        m = ndi.binary_dilation(lab_l == i, iterations=2)
+        if m.sum() * mpd ** 2 < 400: continue
+        ys_, xs_ = np.nonzero(m); A_ = np.c_[xs_ * mpd, ys_ * mpd, np.ones(len(xs_))]
+        (a, b, c), *_ = np.linalg.lstsq(A_, P[m], rcond=None)
+        slope = np.hypot(a, b); mx_, my_ = xs_.mean() * mpd, ys_.mean() * mpd; zc = a * mx_ + b * my_ + c
+        if slope > 0.05: a, b = a * 0.05 / slope, b * 0.05 / slope
+        lh[m] = zc + a * (xs_ * mpd - mx_) + b * (ys_ * mpd - my_); lw[m] = 1; nlev += 1
+    lws = ndi.gaussian_filter(lw, 1.5); lhs = ndi.gaussian_filter(lh * lw, 1.5) / np.maximum(lws, 1e-6)
+    P = np.where(lws > 1e-4, P * (1 - lws) + lhs * lws, P)
+    print('parking lots levelled', nlev)
 
     # ---- buildings: DWG footprints, PDF fill-ins (independent living, commercial with no DWG outline nearby) ----
     pdf_b = json.load(open(os.path.join(DATA, 'buildings_pdf.json')))
@@ -115,7 +140,7 @@ def main():
         for arr in (Em, Pm, Dm, Bm): f.write(arr.tobytes())
     bpts = np.asarray(dwg['boundary'])
     tj = {'nx': MESH_NX, 'nz': nz, 'width_m': grid['width_m'], 'height_m': grid['height_m'],
-          'emin': float(Em.min()), 'emax': float(Em.max()), 'centroid': bpts.mean(0).tolist(),
+          'emin': float(Em.min()), 'emax': float(Em.max()), 'centroid': area_centroid(bpts),
           'p_minus_e_median_m': float(np.median(diff)),
           'cut_m3': float(np.clip(E - P, 0, None).sum() * mpd ** 2), 'fill_m3': float(np.clip(P - E, 0, None).sum() * mpd ** 2)}
     json.dump(tj, open(os.path.join(DATA, 'terrain.json'), 'w'), indent=1)
@@ -148,6 +173,28 @@ def main():
     o8 = ndi.grey_erosion(o8, size=3)
     Image.fromarray(np.dstack([o8, o8, o8]), 'RGB').save(os.path.join(DATA, 'masks_e.png'))
     print('centreline pixels', int(cl.sum()), 'reached from the entrances', int(fin.sum()))
+    # stripes: each DWG centreline resampled every 2 m with its draw order (from the raster above)
+    o8n = ndi.grey_erosion(o8, size=7)
+    stripes = []
+    for v in dwg['centerlines']:
+        v = np.asarray(v, float); Ls = np.r_[0, np.cumsum(np.hypot(*np.diff(v, axis=0).T))]
+        if Ls[-1] < 8: continue
+        sx = np.arange(0, Ls[-1], 2.0)
+        q = np.c_[np.interp(sx, Ls, v[:, 0]), np.interp(sx, Ls, v[:, 1])]
+        pi = np.clip(np.round(to_o(q)).astype(int), 0, [W - 1, H - 1])
+        ordv = o8n[pi[:, 1], pi[:, 0]] / 250.0
+        stripes.append(np.c_[q, np.minimum(ordv, 1.0)].round(3).tolist())
+    json.dump(stripes, open(os.path.join(DATA, 'stripes.json'), 'w'))
+    # the existing lake as a water surface (PDF lake fill), at the median existing ground level inside it
+    lake_o = np.asarray(Image.open(os.path.join(DATA, 'masks_b.png')))[..., 1] > 128
+    lc, _ = cv2.findContours(lake_o.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    lakes = []
+    for c in sorted(lc, key=cv2.contourArea, reverse=True)[:1]:
+        loc = (cv2.approxPolyDP(c, 1.5, True).reshape(-1, 2).astype(float) - [W / 2, H / 2]) * mpo
+        m = np.zeros((dh, dw), np.uint8); cv2.fillPoly(m, [np.round(to_d(loc)).astype(np.int32)], 1)
+        lakes.append({'pts': loc.round(2).tolist(), 'level_m': float(np.percentile(E[m.astype(bool)], 60))})
+    json.dump(lakes, open(os.path.join(DATA, 'lake.json'), 'w'))
+    print('stripes', len(stripes), 'lake level', [round(l['level_m'], 1) for l in lakes])
     mc = np.asarray(Image.open(os.path.join(DATA, 'masks_c.png'))).copy()
     line = np.zeros((H, W), np.uint8); cv2.polylines(line, [np.round(to_o(dwg['boundary'])).astype(np.int32)], True, 255, 3, cv2.LINE_AA)
     mc[..., 1] = line

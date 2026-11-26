@@ -1,20 +1,16 @@
-# Next revision (requested 2026-11-26, after the DWG version a7695c2)
+# Revision log
 
-Everything not listed here is approved as is. Do all of these in one pass, then one full render (~60 min here).
+## Round requested 2026-11-26 (after a7695c2): done
 
-1. **West side cut off.** The vertical frame crops the western lots (single-family loop, NW townhouses) in the wide
-   shots and during grading / buildings. Re-frame: shift camera targets west and/or pull back so the whole site
-   reads in the title, phase 01, phase 03 and the final pull-back.
-2. **Parking lots look too sloped; less exaggeration on the proposed ground.** Drop terrain exaggeration from ×3
-   toward ×2 (keep the on-screen note in sync), and level each paved lot: fit a plane per parking-lot component of the
-   paving mask (cap the slope at ~5 %) in `tools/grade_dwg.py` before writing `terrain.bin`.
-3. **Water bluer.** The existing lake still shows the imagery's grey-green: tint it with the lake mask
-   (`masks_b` G) to a clear water blue with a little sheen. Make the stormwater basins' water the same blue
-   (currently `#2b5d66`, too dark).
-4. **Roads still read weakly.** Best: real centreline striping from the DWG `ROAD CENTERLINE` layer as draped
-   geometry (double yellow or dashed yellow, a few cm above the asphalt), plus white edge lines; it should stay
-   visible in the final shots. Also / alternatively: show pavement thickness when paving finishes (the road surface a
-   little proud of the grade with a lit curb edge).
+1. West side cut off: the camera aimed at the mean of the property-line vertices, ~230 m east of the site's area
+   centroid. `grade_dwg.py` now writes the area centroid; the page uses a 46° lens and pulled-back framing so the
+   whole site (western lots included) reads in the wide shots, grading, buildings and the final pull-back.
+2. Parking lots too sloped: terrain exaggeration ×3 → ×2 (on-screen note updated); each paved lot is levelled to a
+   best-fit plane with the slope capped at 5 % (11 lots).
+3. Water bluer: the existing lake gets a water surface (PDF lake fill, level from USGS ground) in the same clear blue
+   as the stormwater basins.
+4. Roads: double-yellow centre lines and white edge lines drawn as geometry along the DWG road centrelines, laid in
+   road order after paving and kept in the final shots; brighter curbs. (Widths are exaggerated so they read.)
 
 ## To resume in a fresh session
 
