@@ -15,7 +15,8 @@ import { makePost } from '/core/three/post.js';
 
 // ---------- timing ----------
 const DUR = 35; window.DUR = DUR;
-const VEX = 2.0;                         // vertical exaggeration (stated on screen)
+const VEX = 3.0;                         // terrain vertical exaggeration (stated on screen)
+const HB = 1.5, TREEX = 1.3;             // buildings and trees, exaggerated less
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const seg = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
 const ss = x => x * x * (3 - 2 * x);
@@ -28,9 +29,9 @@ const PH = [
   { n: '01', name: 'EXISTING SITE',      cap: 'Golf course and lake today',      t0: 5.0,   t1: 8.75 },
   { n: '02', name: 'CLEARING + E&S',     cap: 'Trees cleared, silt fence set',   t0: 8.75,  t1: 12.5 },
   { n: '03', name: 'MASS GRADING',       cap: 'Design contours from the DWG',    t0: 12.5,  t1: 17.5 },
-  { n: '04', name: 'STORMWATER',         cap: 'Basins dug, then filled',         t0: 17.5,  t1: 21.25 },
-  { n: '05', name: 'ROADS + PARKING',    cap: 'Lit from the entrances',          t0: 21.25, t1: 25.0 },
-  { n: '06', name: 'BUILDINGS',          cap: 'Footprints from the DWG',         t0: 25.0,  t1: 30.0 },
+  { n: '04', name: 'STORMWATER',         cap: 'Dug out, then filled',         t0: 17.5,  t1: 21.25 },
+  { n: '05', name: 'ROADS + PARKING',    cap: 'Subbase, asphalt, stripes',          t0: 21.25, t1: 25.0 },
+  { n: '06', name: 'BUILDINGS',          cap: 'Slab, frame, walls, roof',         t0: 25.0,  t1: 30.0 },
   { n: '07', name: 'COMPLETE',           cap: '',                                t0: 30.0,  t1: 35.0 },
 ];
 
@@ -51,8 +52,8 @@ const VU = post.vig.uniforms; VU.amt.value = 0.42; VU.warm.value = 0.25; VU.sat.
 
 // ---------- data ----------
 const J = async u => (await fetch(u)).json();
-const [tj, grid, blds, labels, ctx, trees] = await Promise.all(['data/terrain.json', 'data/grid.json', 'data/buildings.json',
-  'data/labels.json', 'data/context.json', 'data/trees.json'].map(J));
+const [tj, grid, blds, labels, ctx, trees, basins] = await Promise.all(['data/terrain.json', 'data/grid.json', 'data/buildings.json',
+  'data/labels.json', 'data/context.json', 'data/trees.json', 'data/basins.json'].map(J));
 const tbuf = await (await fetch('data/terrain.bin')).arrayBuffer();
 const tl = new THREE.TextureLoader();
 const tex = async (u, srgb) => { const t = await tl.loadAsync(u); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -62,19 +63,19 @@ const [tOrtho, tA, tB, tC, tD, tE, tCtx] = await Promise.all([tex('data/ortho.jp
 for (const t of [tA, tB, tC, tD, tE]) { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; }
 
 const NX = tj.nx, NZ = tj.nz, N = NX * NZ, TW = tj.width_m, TH = tj.height_m;
-const E0 = new Float32Array(tbuf, 0, N), P0 = new Float32Array(tbuf, N * 4, N);
+const E0 = new Float32Array(tbuf, 0, N), P0 = new Float32Array(tbuf, N * 4, N), D0 = new Float32Array(tbuf, N * 8, N), B0 = new Float32Array(tbuf, N * 12, N);
 const dx = TW / (NX - 1), dz = TH / (NZ - 1);
 let edgeSum = 0, edgeN = 0;
 for (let i = 0; i < NX; i++) { edgeSum += E0[i] + E0[(NZ - 1) * NX + i]; edgeN += 2; }
 for (let j = 0; j < NZ; j++) { edgeSum += E0[j * NX] + E0[j * NX + NX - 1]; edgeN += 2; }
 const L = edgeSum / edgeN, EMIN = tj.emin;
 const Y = h => (h - EMIN) * VEX;
-const aE = new Float32Array(N), aP = new Float32Array(N), gO = new Float32Array(N);
+const aE = new Float32Array(N), aP = new Float32Array(N), gO = new Float32Array(N), aD = new Float32Array(N), aF = new Float32Array(N);
 const [cx, cz] = tj.centroid;
 for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
   const k = j * NX + i, de = Math.min(i * dx, (NX - 1 - i) * dx, j * dz, (NZ - 1 - j) * dz);
   const w = ss(clamp(de / 160, 0, 1));
-  aE[k] = Y(L + (E0[k] - L) * w); aP[k] = Y(L + (P0[k] - L) * w);
+  aE[k] = Y(L + (E0[k] - L) * w); aP[k] = Y(L + (P0[k] - L) * w); aD[k] = D0[k] * VEX * w; aF[k] = aP[k] - aD[k];
   const x = -TW / 2 + i * dx;
   gO[k] = clamp((x - (cx - 560)) / 1100, 0, 1) * 0.9 + hash(Math.floor(i / 9) * 77 + Math.floor(j / 9)) * 0.1;
 }
@@ -95,6 +96,8 @@ const geo = new THREE.PlaneGeometry(TW, TH, NX - 1, NZ - 1); geo.rotateX(-Math.P
 geo.setAttribute('aE', new THREE.BufferAttribute(aE, 1)); geo.setAttribute('aP', new THREE.BufferAttribute(aP, 1));
 geo.setAttribute('nE', new THREE.BufferAttribute(normals(aE), 3)); geo.setAttribute('nP', new THREE.BufferAttribute(normals(aP), 3));
 geo.setAttribute('gOrd', new THREE.BufferAttribute(gO, 1));
+geo.setAttribute('aD', new THREE.BufferAttribute(aD, 1)); geo.setAttribute('aBo', new THREE.BufferAttribute(B0, 1));
+geo.setAttribute('nF', new THREE.BufferAttribute(normals(aF), 3));
 
 const U = {
   tOrtho: { value: tOrtho }, tA: { value: tA }, tB: { value: tB }, tC: { value: tC }, tD: { value: tD }, tE: { value: tE },
@@ -102,20 +105,23 @@ const U = {
   uGrade: { value: 0 }, uClear: { value: 0 }, uCutFill: { value: 0 }, uWater: { value: 0 }, uLawn: { value: 0 },
   uRoad: { value: 0 }, uRoadGlow: { value: 0 }, uSilt: { value: 0 }, uLine: { value: 0 }, uLineOn: { value: 0 },
   uCont: { value: 0 }, uContOn: { value: 0 }, uCL: { value: 0 }, uCLOn: { value: 0 },
+  uDig: { value: 0 }, uBase: { value: 0 }, uStripe: { value: 0 },
 };
 const terrainMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
 terrainMat.onBeforeCompile = sh => {
   Object.assign(sh.uniforms, U);
   sh.vertexShader = `attribute float aE; attribute float aP; attribute vec3 nE; attribute vec3 nP; attribute float gOrd;
-uniform float uGrade; uniform vec2 uSize; varying vec2 vT; varying float vDelta; varying vec2 vXZ; varying float vG;\n`
+attribute float aD; attribute float aBo; attribute vec3 nF;
+uniform float uGrade, uDig; uniform vec2 uSize; varying vec2 vT; varying float vDelta; varying vec2 vXZ; varying float vG; varying float vDig;\n`
     + sh.vertexShader
       .replace('#include <beginnormal_vertex>', `float g = smoothstep(gOrd, gOrd + 0.14, uGrade * 1.14); vG = g;
-vec3 objectNormal = normalize(mix(nE, nP, g));`)
-      .replace('#include <begin_vertex>', `vec3 transformed = vec3(position.x, mix(aE, aP, g), position.z);
+float dg = aBo < 0.0 ? 0.0 : smoothstep(aBo * 0.55, aBo * 0.55 + 0.45, uDig); vDig = aD * dg;
+vec3 objectNormal = normalize(mix(mix(nE, nP, g), nF, dg * step(0.01, aD)));`)
+      .replace('#include <begin_vertex>', `vec3 transformed = vec3(position.x, mix(aE, aP, g) - aD * dg, position.z);
 vDelta = (aP - aE) / ${VEX.toFixed(2)}; vXZ = position.xz; vT = vec2(position.x / uSize.x + 0.5, 0.5 - position.z / uSize.y);`);
   sh.fragmentShader = `uniform sampler2D tOrtho, tA, tB, tC, tD, tE; uniform vec2 uCen;
-uniform float uClear, uCutFill, uWater, uLawn, uRoad, uRoadGlow, uSilt, uLine, uLineOn, uCont, uContOn, uCL, uCLOn;
-varying vec2 vT; varying float vDelta; varying vec2 vXZ; varying float vG;
+uniform float uClear, uCutFill, uWater, uLawn, uRoad, uRoadGlow, uSilt, uLine, uLineOn, uCont, uContOn, uCL, uCLOn, uBase, uStripe;
+varying vec2 vT; varying float vDelta; varying vec2 vXZ; varying float vG; varying float vDig;
 vec3 toLin(vec3 c) { return pow(c, vec3(2.2)); }
 float hsh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -131,12 +137,17 @@ vec3 soilC = toLin(mix(vec3(0.62, 0.49, 0.36), vec3(0.76, 0.64, 0.49), n1)) * (0
 vec3 col = mix(orth, soilC, A.r * uClear);
 float cf = uCutFill * A.r * smoothstep(0.2, 2.0, abs(vDelta)) * vG;
 col = mix(col, vDelta < 0.0 ? toLin(vec3(0.85, 0.36, 0.24)) : toLin(vec3(0.27, 0.50, 0.82)), cf * 0.42);
-col = mix(col, toLin(mix(vec3(0.07, 0.24, 0.30), vec3(0.11, 0.33, 0.39), vn(vXZ * 0.2))), B.r * uWater * 0.95);
+col = mix(col, toLin(vec3(0.34, 0.25, 0.18)) * (0.8 + 0.4 * n1), smoothstep(0.3, 2.5, vDig / ${VEX.toFixed(1)}) * 0.75);   // wet basin floor
 float stripe = step(0.5, fract(vXZ.x * 0.05 + vXZ.y * 0.03));
 vec3 lawnC = toLin(mix(vec3(0.36, 0.46, 0.26), vec3(0.41, 0.51, 0.29), stripe * 0.5 + n1 * 0.5)) * (0.85 + 0.6 * lum);
 col = mix(col, lawnC, C.r * uLawn * 0.9);
+float sub = A.g * step(A.b, uBase) * step(0.0005, uBase);
+col = mix(col, toLin(vec3(0.66, 0.63, 0.57)) * (0.8 + 0.35 * vn(vXZ * 1.7)), sub);                     // gravel subbase
 float paved = A.g * step(A.b, uRoad) * step(0.0005, uRoad);
-col = mix(col, toLin(vec3(0.20, 0.205, 0.21) + 0.04 * n1), paved);
+col = mix(col, toLin(vec3(0.33, 0.335, 0.34) + 0.04 * n1), paved);                                    // asphalt
+col = mix(col, toLin(vec3(0.78, 0.77, 0.73)), paved * clamp(fwidth(A.g) * 5.0, 0.0, 1.0) * 0.85);     // curbs
+float dash = texture2D(tD, vT).b * uStripe * step(0.5, fract((vXZ.x * 0.6 + vXZ.y * 0.8) * 0.16));
+col = mix(col, toLin(vec3(0.93, 0.82, 0.45)), dash * 0.55);                                            // centre stripe
 float line = C.g * uLineOn * step(fract(atan(vXZ.y - uCen.y, vXZ.x - uCen.x) / 6.28318 + 0.75), uLine);
 col *= 1.0 - clamp(0.6 * line + 0.25 * B.b * uSilt, 0.0, 1.0);
 diffuseColor.rgb = col;`)
@@ -148,7 +159,7 @@ vec4 Dd = texture2D(tD, vT); float ord = texture2D(tE, vT).r;
 float cont = Dd.r * step(Dd.g, uCont) * uContOn;
 float contHead = Dd.r * (1.0 - smoothstep(0.0, 0.06, uCont - Dd.g)) * step(Dd.g, uCont) * uContOn;
 float cl = Dd.b * step(ord, uCL) * uCLOn, clHead = Dd.b * (1.0 - smoothstep(0.0, 0.05, uCL - ord)) * step(ord, uCL) * uCLOn;
-totalEmissiveRadiance += amber * (head * 3.0 + silt * 0.7 + line * 1.5 + cont * 1.1 + cl * 1.6) + core * (contHead * 5.0 + clHead * 6.0);`);
+totalEmissiveRadiance += amber * (head * 2.2 + silt * 0.7 + line * 1.5 + cont * 1.1 + cl * 1.6) + core * (contHead * 5.0 + clHead * 6.0);`);
 };
 const terrain = new THREE.Mesh(geo, terrainMat); terrain.receiveShadow = true; terrain.frustumCulled = false;
 scene.add(terrain);
@@ -199,7 +210,7 @@ const TO = treeSet(trees.old, false), TN = treeSet(trees.new, true);
 const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3(), ax = new THREE.Vector3(1, 0, 0);
 function placeTrees(set, t) {
   set.list.forEach((tr, i) => {
-    const [x, z, h, cleared] = tr;
+    const [x, z, h0, cleared] = tr; const h = h0 * TREEX;
     let s = 1, tilt = 0;
     if (set.isNew) s = eo(seg(t, 30.3 + hash(i) * 1.6, 30.9 + hash(i) * 1.6));
     else if (cleared) { const t0 = 9.0 + clamp((x - (cx - 600)) / 1200, 0, 1) * 2.0 + hash(i) * 0.4;
@@ -216,22 +227,59 @@ function placeTrees(set, t) {
 // ---------- buildings, with an amber outline that flashes as each rises ----------
 const ROOF = { townhouse: ['#4a4f56', '#56524d', '#3f454c'], villa: ['#5d5146', '#4e4a46'], greystone: ['#454a51'], rosecliff: ['#5a4f45'],
   building: ['#3d4248'], clubhouse: ['#4b4741'], il: ['#6e757d'], commercial: ['#3d4248'], patio_th: ['#5d5146'] };
-const WALL = new THREE.MeshStandardMaterial({ color: '#efe5d3', roughness: 0.85 });
-const roofMats = {};
+const WALL = new THREE.MeshStandardMaterial({ color: '#efe5d3', roughness: 0.85, side: THREE.DoubleSide });
+const SLAB = new THREE.MeshStandardMaterial({ color: '#b9b4aa', roughness: 0.9 });
+const FRAME = 0xffb35c;
+renderer.localClippingEnabled = true;
 const B = [];
 const zs = blds.map(b => b.cz), zmin = Math.min(...zs), zmax = Math.max(...zs);
 blds.forEach((b, i) => {
   const shape = new THREE.Shape(b.pts.map(([x, z]) => new THREE.Vector2(x, -z)));
-  const g = new THREE.ExtrudeGeometry(shape, { depth: b.h_m, bevelEnabled: false }); g.rotateX(-Math.PI / 2);
+  const hh = b.h_m * HB, y0 = Y(b.base_m) - 0.3;
+  const g = new THREE.ExtrudeGeometry(shape, { depth: hh, bevelEnabled: false }); g.rotateX(-Math.PI / 2);
+  const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
   const rc = (ROOF[b.cls] || ROOF.building)[i % (ROOF[b.cls] || ROOF.building).length];
-  roofMats[rc] = roofMats[rc] || new THREE.MeshStandardMaterial({ color: rc, roughness: 0.7 });
-  const m = new THREE.Mesh(g, [roofMats[rc], WALL]); m.castShadow = true; m.receiveShadow = true;
-  m.position.y = Y(b.base_m) - 0.3;
-  const em = new THREE.LineBasicMaterial({ color: 0xffb35c, transparent: true, opacity: 0, toneMapped: false });
-  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 35), em); m.add(edges);
+  const roof = new THREE.MeshStandardMaterial({ color: rc, roughness: 0.7, clippingPlanes: [plane], clipShadows: true });
+  const wall = WALL.clone(); wall.clippingPlanes = [plane]; wall.clipShadows = true;
+  const m = new THREE.Mesh(g, [roof, wall]); m.castShadow = true; m.receiveShadow = true; m.position.y = y0;
+  const sg = new THREE.ExtrudeGeometry(shape, { depth: 0.6, bevelEnabled: false }); sg.rotateX(-Math.PI / 2);
+  const slab = new THREE.Mesh(sg, SLAB); slab.position.y = y0 - 0.25; slab.receiveShadow = true;
+  // timber frame: posts at every corner + a ring at each floor
+  const v = [], pts = b.pts.slice(0, -1).length > 2 ? b.pts.slice(0, -1) : b.pts, fl = Math.max(2, Math.round(hh / 3.4));
+  for (const [x, z] of pts) v.push(x, 0, z, x, hh, z);
+  for (let f = 1; f <= fl; f++) { const y = hh * f / fl;
+    for (let k = 0; k < pts.length; k++) { const [x1, z1] = pts[k], [x2, z2] = pts[(k + 1) % pts.length]; v.push(x1, y, z1, x2, y, z2); } }
+  const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  const em = new THREE.LineBasicMaterial({ color: FRAME, transparent: true, opacity: 0, toneMapped: false });
+  const frame = new THREE.LineSegments(fg, em); frame.position.y = y0;
   const ord = clamp((b.cz - zmin) / (zmax - zmin), 0, 1) * 0.85 + hash(i) * 0.15;
-  B.push({ m, em, t0: 25.2 + ord * 3.5 }); m.visible = false; scene.add(m);
+  m.visible = slab.visible = frame.visible = false; scene.add(m, slab, frame);
+  B.push({ m, slab, frame, em, plane, y0, hh, t0: 25.15 + ord * 3.3 });
 });
+function buildAt(t) {
+  for (const b of B) {
+    const sl = seg(t, b.t0, b.t0 + 0.2); b.slab.visible = sl > 0; b.slab.scale.y = Math.max(ss(sl), 0.02);
+    const fr = eo(seg(t, b.t0 + 0.15, b.t0 + 0.75));
+    b.em.opacity = ss(seg(t, b.t0 + 0.15, b.t0 + 0.3)) * (1 - ss(seg(t, b.t0 + 1.3, b.t0 + 2.0)));
+    b.frame.visible = fr > 0 && b.em.opacity > 0.01; b.frame.scale.y = Math.max(fr, 0.001);
+    const wl = ss(seg(t, b.t0 + 0.6, b.t0 + 1.35)); b.m.visible = wl > 0.001; b.plane.constant = b.y0 + b.hh * wl + 0.02;
+  }
+}
+
+// ---------- stormwater: water rises in each dug basin ----------
+const WATER = basins.map(b => {
+  const shape = new THREE.Shape(b.pts.map(([x, z]) => new THREE.Vector2(x, -z)));
+  const g = new THREE.ShapeGeometry(shape); g.rotateX(-Math.PI / 2);
+  const w = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: '#2b5d66', roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.9 }));
+  w.receiveShadow = true; w.visible = false; scene.add(w);
+  const ov = b.pts.flatMap(([x, z]) => [x, 0, z]); const og = new THREE.BufferGeometry(); og.setAttribute('position', new THREE.Float32BufferAttribute(ov, 3));
+  const om = new THREE.LineBasicMaterial({ color: 0xffb35c, transparent: true, opacity: 0, toneMapped: false });
+  const ol = new THREE.LineLoop(og, om); ol.position.y = Y(b.rim_m) + 0.8; ol.visible = false; scene.add(ol);
+  return { w, b, ol, om };
+});
+const fillAt = (o, t) => ss(seg(t, 19.0 + o * 0.9, 20.4 + o * 0.9));
+const basinC = (() => { const w = basins.filter(b => b.order <= 0.34); const ps = w.flatMap(b => b.pts);
+  return ps.length ? [ps.reduce((s, p) => s + p[0], 0) / ps.length, ps.reduce((s, p) => s + p[1], 0) / ps.length] : [cx, cz]; })();
 
 // ---------- camera ----------
 let tyBase = 0, nb = 0;
@@ -248,10 +296,12 @@ const K = [
   [8.75,  cx + 10,  cz,       1180, 182, 34],
   [12.5,  cx - 110, cz + 40,  920,  170, 30],
   [15,    cx + 30,  cz + 20,  840,  162, 28],
-  [17.5,  lake.x_m - 30, lake.z_m + 130, 780, 152, 30],
-  [21.25, cx + 60,  cz - 30,  840,  142, 32],
-  [25,    cx + 20,  cz + 10,  720,  134, 30],
-  [27.5,  cx + 10,  cz,       780,  128, 31],
+  [17.5,  basinC[0], basinC[1], 700, 150, 40],
+  [19.5,  basinC[0] + 30, basinC[1] + 10, 680, 144, 38],
+  [21.25, cx + 60,  cz - 30,  680,  140, 31],
+  [23.2,  cx + 20,  cz + 20,  640,  136, 30],
+  [25,    cx + 20,  cz + 10,  600,  132, 29],
+  [27.5,  cx + 10,  cz,       700,  127, 31],
   [30,    cx,       cz,       1050, 136, 36],
   [35,    cx,       cz,       1750, 156, 46],
 ];
@@ -271,9 +321,9 @@ const EV = [];
 EV.push({ t: 1.0, type: 'line' }, { t: 3.5, type: 'chime', n: 0 });
 PH.forEach((p, i) => EV.push({ t: p.t0, type: 'phase', n: i + 1 }));
 EV.push({ t: 8.9, type: 'clear' }, { t: 12.6, type: 'grade_on' }, { t: 16.8, type: 'grade_off' });
-for (let k = 0; k < 7; k++) EV.push({ t: 18.3 + k * 0.32, type: 'water', n: k });
-EV.push({ t: 21.4, type: 'road_on' });
-for (let k = 0; k < 12; k++) EV.push({ t: 21.4 + k * 0.27, type: 'tick', n: k });
+basins.forEach((b, k) => { EV.push({ t: 17.6 + b.order * 1.1, type: 'dig', n: k }); EV.push({ t: 19.0 + b.order * 0.9, type: 'water', n: k }); });
+EV.push({ t: 21.4, type: 'road_on' }, { t: 21.9, type: 'pave' });
+for (let k = 0; k < 10; k++) EV.push({ t: 21.9 + k * 0.27, type: 'tick', n: k });
 for (let k = 0; k < 8; k++) EV.push({ t: 25.3 + k * 0.45, type: 'rise', n: k });
 EV.push({ t: 4.7, type: 'whoosh' }, { t: 12.3, type: 'whoosh' }, { t: 29.8, type: 'whoosh' });
 EV.sort((a, b) => a.t - b.t);
@@ -350,7 +400,7 @@ function drawUI(t) {
   tagAt('t_il', '200', 'INDEPENDENT LIVING', ['il'], 26.4);
   txt('src1', 'Layout and grading from the master plan DWG (Nov 3, 2026) · buildings and grading shown for illustration', 46, H - 86,
       '500 27px BCM', 'rgba(240,234,224,0.85)', 1, 'left', true);
-  txt('src2', 'Imagery and existing terrain: USGS The National Map / 3DEP (public domain) · vertical ×2', 46, H - 48,
+  txt('src2', 'Imagery and terrain: USGS The National Map / 3DEP (public domain) · vertical ×3 terrain, ×1.5 buildings', 46, H - 48,
       '500 27px BCM', 'rgba(240,234,224,0.85)', 1, 'left', true);
 }
 window.TEXTS = t => { window.render(t); return texts; };
@@ -364,15 +414,15 @@ window.render = t => {
   U.uGrade.value = eio(seg(t, 12.9, 16.6));
   U.uCont.value = seg(t, 12.6, 16.2) * 1.05; U.uContOn.value = ss(seg(t, 12.5, 12.8)) * (1 - ss(seg(t, 17.0, 18.4)));
   U.uCutFill.value = ss(seg(t, 13.6, 14.6)) * (1 - ss(seg(t, 16.6, 17.8)));
-  U.uWater.value = ss(seg(t, 18.3, 20.6));
-  U.uRoad.value = seg(t, 21.5, 24.7) * 1.06; U.uRoadGlow.value = 1 - seg(t, 24.8, 25.6);
+  U.uDig.value = seg(t, 17.6, 19.7);
+  for (const { w, b, ol, om } of WATER) { const f = fillAt(b.order, t); w.visible = f > 0.01; w.position.y = Y(lerp(b.bottom_m, b.pool_m, f));
+    const d0 = 17.6 + b.order * 1.15; om.opacity = 0.9 * ss(seg(t, d0 - 0.2, d0 + 0.1)) * (1 - ss(seg(t, 19.6 + b.order * 0.9, 20.8 + b.order * 0.9))); ol.visible = om.opacity > 0.01; }
+  U.uBase.value = seg(t, 21.4, 23.6) * 1.06; U.uRoad.value = seg(t, 21.9, 24.4) * 1.06; U.uRoadGlow.value = 1 - seg(t, 24.5, 25.3);
+  U.uStripe.value = ss(seg(t, 24.0, 24.9));
   U.uCL.value = seg(t, 21.3, 24.2) * 1.05; U.uCLOn.value = 1 - ss(seg(t, 24.6, 25.6));
   U.uLawn.value = ss(seg(t, 30.0, 31.9));
   placeTrees(TO, t); placeTrees(TN, t);
-  for (const b of B) {
-    const s = eo(seg(t, b.t0, b.t0 + 0.7)); b.m.visible = s > 0.002; b.m.scale.y = Math.max(s, 0.002);
-    b.em.opacity = ss(seg(t, b.t0, b.t0 + 0.15)) * (1 - ss(seg(t, b.t0 + 0.9, b.t0 + 1.8)));
-  }
+  buildAt(t);
   const c = camAt(t);
   camera.position.set(c.x, c.y, c.z); camera.lookAt(c.tx, c.ty, c.tz); camera.updateMatrixWorld();
   scene.fog.near = c.dist * 1.1; scene.fog.far = c.dist * 3.6 + 400;

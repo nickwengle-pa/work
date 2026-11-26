@@ -2,7 +2,7 @@
 
 reads  data/dwg.json, data/dem.npy, data/grid.json, data/masks_a.png (paving / disturbed area from the PDF),
        data/buildings_pdf.json (PDF tracing: only for buildings the DWG has no outline for), data/ortho.jpg (canopy)
-writes data/terrain.bin  [existing][proposed] float32 metres, mesh grid;  data/terrain.json
+writes data/terrain.bin  [existing][graded, basins not dug][basin dig depth][basin order] float32, mesh grid;\n       data/terrain.json, data/basins.json [{pts, rim_m, bottom_m, pool_m, order}]
        data/buildings.json  [{cls, pts, base_m, h_m, cx, cz}]  (DWG footprints + PDF fill-ins)
        data/masks_c.png  G = property line from the DWG (R lawn kept)
        data/masks_d.png  R contour lines (index 1.0, 2 ft 0.5), G contour elevation (0..1), B road centrelines
@@ -85,11 +85,34 @@ def main():
     pw = ndi.gaussian_filter(padW, 1.5); ph = ndi.gaussian_filter(padH * padW, 1.5) / np.maximum(pw, 1e-6)
     P = np.where(pw > 1e-4, P * (1 - pw) + ph * pw, P)
 
+    # ---- stormwater basins (PDF basin fills): the surface before digging + a dig depth, dug one by one in phase 04 ----
+    scm_o = np.asarray(Image.open(os.path.join(DATA, 'masks_b.png')))[..., 0] > 128
+    cnts, _ = cv2.findContours(scm_o.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cnts = sorted([c for c in cnts if cv2.contourArea(c) * mpo ** 2 > 300], key=lambda c: c[:, 0, 0].mean())
+    basins = []; dig = np.zeros_like(P); bord = np.full_like(P, -1.0)
+    for k, c in enumerate(cnts):
+        loc = (cv2.approxPolyDP(c, 1.5, True).reshape(-1, 2).astype(float) - [W / 2, H / 2]) * mpo
+        m = np.zeros((dh, dw), np.uint8); cv2.fillPoly(m, [np.round(to_d(loc)).astype(np.int32)], 1); m = m.astype(bool)
+        if m.sum() < 4: continue
+        ring = ndi.binary_dilation(m, iterations=5) & ~ndi.binary_dilation(m, iterations=1)
+        rim = float(np.median(P[ring]))
+        bowl = rim - np.minimum(ndi.distance_transform_edt(m) * mpd / 7.0, 1.0) * 3.2      # ~1:2 side slopes, 3.2 m deep
+        Pb = np.where(m, np.minimum(P, bowl), P)
+        o = k / max(len(cnts) - 1, 1)
+        dig = np.maximum(dig, np.where(m, np.maximum(rim - Pb, 0), 0)); bord[ndi.binary_dilation(m, iterations=2)] = o
+        P = np.where(m, rim, P)
+        basins.append({'pts': loc.round(2).tolist(), 'rim_m': rim, 'bottom_m': float(Pb[m].min()), 'pool_m': rim - 0.7, 'order': o})
+    json.dump(basins, open(os.path.join(DATA, 'basins.json'), 'w'))
+    dig = ndi.gaussian_filter(dig, 1.0)
+
     nz = round(MESH_NX * dh / dw)
-    Em = ndi.zoom(E, (nz / dh, MESH_NX / dw), order=1).astype(np.float32)
-    Pm = ndi.zoom(P, (nz / dh, MESH_NX / dw), order=1).astype(np.float32)
+    zf = (nz / dh, MESH_NX / dw)
+    Em = ndi.zoom(E, zf, order=1).astype(np.float32)
+    Pm = ndi.zoom(P, zf, order=1).astype(np.float32)          # graded surface before the basins are dug
+    Dm = ndi.zoom(dig, zf, order=1).astype(np.float32)        # basin dig depth (m)
+    Bm = ndi.zoom(bord, zf, order=0).astype(np.float32)       # basin order 0..1, -1 = none
     with open(os.path.join(DATA, 'terrain.bin'), 'wb') as f:
-        f.write(Em.tobytes()); f.write(Pm.tobytes())
+        for arr in (Em, Pm, Dm, Bm): f.write(arr.tobytes())
     bpts = np.asarray(dwg['boundary'])
     tj = {'nx': MESH_NX, 'nz': nz, 'width_m': grid['width_m'], 'height_m': grid['height_m'],
           'emin': float(Em.min()), 'emax': float(Em.max()), 'centroid': bpts.mean(0).tolist(),
@@ -154,6 +177,7 @@ def main():
                 q = np.array([x, z]) + n * side * 8.5
                 new.append([round(float(q[0]), 1), round(float(q[1]), 1), round(float(rng.uniform(6, 9)), 1)])
     json.dump({'old': old, 'new': new}, open(os.path.join(DATA, 'trees.json'), 'w'))
+    print('basins', len(basins), [round(b['rim_m'] - b['bottom_m'], 1) for b in basins])
     print('buildings', len(out), 'trees old', len(old), 'cleared', sum(t[3] for t in old), 'new', len(new),
           'cut %.0f m3 fill %.0f m3' % (tj['cut_m3'], tj['fill_m3']))
 

@@ -134,6 +134,19 @@ for e in EV:
         add(fx, norm(w, .35).astype(np.float32), t, .3, (e.get('n', 0) % 3 - 1) * .5)
     elif ty == 'road_on':
         add(fx, thump(.9, 48), t, .35, 0)
+    elif ty == 'dig':                          # excavator: engine under load, bucket scrapes, two thumps
+        d = 1.6; tt = t_(d); n = e.get('n', 0)
+        eng = hp(lp(brown(d), 260), 60) * (0.65 + 0.35 * np.sin(2 * np.pi * 13 * tt))
+        scr = bp(noise(d), 500, 1800) * np.clip(np.sin(2 * np.pi * 1.4 * tt), 0, 1) ** 3
+        y = norm(eng, .6) + .35 * norm(scr, .6)
+        y *= np.clip(np.minimum(tt / .2, (d - tt) / .4), 0, 1)
+        add(fx, y.astype(np.float32), t, .32, (n % 3 - 1) * .5)
+        add(fx, thump(.6, 70), t + .35, .2, 0); add(fx, thump(.5, 65), t + 1.05, .18, 0)
+    elif ty == 'pave':                         # paver and roller hum along the road
+        d = 2.8; tt = t_(d)
+        hum = hp(lp(brown(d), 240), 70) * (0.7 + 0.3 * np.sin(2 * np.pi * 9 * tt)) + .25 * bp(noise(d), 900, 2600)
+        hum = norm(hum, .55) * np.clip(np.minimum(tt / .4, (d - tt) / .6), 0, 1)
+        add(fx, hum.astype(np.float32), t, .3, 0)
     elif ty == 'tick':
         add(fx, click(1.3 + .05 * e.get('n', 0), .6), t, .3, .3 * np.sin(e.get('n', 0)))
     elif ty == 'rise':
