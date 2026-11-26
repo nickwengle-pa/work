@@ -118,7 +118,7 @@ float n1 = vn(vXZ * 0.08) * 0.6 + vn(vXZ * 0.4) * 0.4;
 vec3 soilC = toLin(mix(vec3(0.56, 0.43, 0.31), vec3(0.70, 0.58, 0.44), n1)) * (0.75 + 1.2 * lum);
 vec3 col = mix(orth, soilC, A.r * uClear);
 float cf = uCutFill * A.r * smoothstep(0.15, 1.6, abs(vDelta)) * vG;
-col = mix(col, vDelta < 0.0 ? toLin(vec3(0.88, 0.30, 0.20)) : toLin(vec3(0.22, 0.48, 0.88)), cf * 0.85);
+col = mix(col, vDelta < 0.0 ? toLin(vec3(0.88, 0.30, 0.20)) : toLin(vec3(0.22, 0.48, 0.88)), cf * 0.62);
 col = mix(col, toLin(mix(vec3(0.09, 0.27, 0.33), vec3(0.13, 0.36, 0.42), vn(vXZ * 0.2))), B.r * uWater * 0.92);
 float stripe = step(0.5, fract(vXZ.x * 0.05 + vXZ.y * 0.03));
 vec3 lawnC = toLin(mix(vec3(0.37, 0.47, 0.27), vec3(0.42, 0.52, 0.30), stripe * 0.5 + n1 * 0.5)) * (0.85 + 0.6 * lum);
@@ -200,8 +200,9 @@ const K = [
   [15,    cx + 40,    cz + 20,   1030, 166, 39],
   [17.5,  lake.x_m - 40, lake.z_m + 120, 960, 158, 41],
   [21.25, cx + 70,    cz - 40,   1020, 150, 43],
-  [25,    cx,         cz,        1160, 145, 45],
-  [30,    cx,         cz,        1460, 151, 50],
+  [25,    cx + 20,    cz + 10,   960,  145, 44],
+  [27.5,  cx + 10,    cz,        1000, 147, 46],
+  [30,    cx,         cz,        1380, 152, 50],
   [35,    cx,         cz,        2350, 166, 57],
 ];
 const cr = (p0, p1, p2, p3, u) => 0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u);
@@ -265,8 +266,8 @@ function drawUI(t) {
   // title (hook) and end card
   txt('title', 'Indian Springs Estates', W / 2, 330, '600 92px BCS', '#ffffff', A(t, 0.2, 4.8, 0.4, 0.5), 'center');
   txt('sub', 'Build sequence · concept test', W / 2, 400, '500 50px BCM', '#ffcf8a', A(t, 0.5, 4.8, 0.4, 0.5), 'center');
-  txt('end1', 'Indian Springs Estates', W / 2, 330, '600 92px BCS', '#ffffff', A(t, 31.0, 35.5, 0.5, 0.1), 'center');
-  txt('end2', 'From golf course to neighbourhood', W / 2, 400, '500 50px BCM', '#ffcf8a', A(t, 31.3, 35.5, 0.5, 0.1), 'center');
+  txt('end1', 'Indian Springs Estates', W / 2, 330, '600 92px BCS', '#ffffff', A(t, 30.6, 35.5, 0.5, 0.1), 'center');
+  txt('end2', 'From golf course to neighbourhood', W / 2, 400, '500 50px BCM', '#ffcf8a', A(t, 30.8, 35.5, 0.5, 0.1), 'center');
 
   // phase strip
   for (const p of PH) {

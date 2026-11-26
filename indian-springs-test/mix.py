@@ -56,8 +56,8 @@ ROOTS = {2: D2, 3: D2, 4: Bb1 + 12 - 12, 5: G2 - 12, 6: D2, 7: Bb1, 8: F2 - 12, 
 
 # ---- pedal (whole film) ----
 ped = tone(D2, DUR, harm=(1, .45, .22), att=1.5, rel=2.5) * .55
-add(music, lp(ped, 400), 0.0, .55)
-add(music, lp(tone(A2, DUR - 6, harm=(1, .3, .12), att=2.5, rel=3), 500), 5.0, .22, .2)
+add(music, lp(ped, 400), 0.0, .14)
+add(music, lp(tone(A2, DUR - 6, harm=(1, .3, .12), att=2.5, rel=3), 500), 5.0, .14, .2)
 add(music, lp(tone(D2 + 4 + 12, 5, harm=(1, .3), att=1.2, rel=2.5), 600), 30.0, .18, -.2)   # F#3: D major at the end
 
 # ---- plucked pulse (bars 3..12) ----
@@ -71,7 +71,7 @@ for bar in range(2, 12):
             continue
         p = root + (7 if k % 4 == 2 else 0) + (12 if k % 8 == 6 else 0)
         v = .55 + .25 * (k % 4 == 0)
-        add(music, pluck('upright_bass_pizz', p, vel=v), tt, .55, -.15)
+        add(music, pluck('upright_bass_pizz', p + 12, vel=v), tt, .5, -.15)
 
 # ---- spiccato run with the roads (21.25..24.4) ----
 arp = [62, 65, 69, 74, 72, 69, 65, 69]
@@ -104,7 +104,7 @@ for t0, t1 in ((12.5, 17.5), (25.0, 30.0)):
         d = thump(.9, 62).astype(np.float32).copy()
         skin = .25 * hp(bp(noise(.12), 200, 900), 150) * env_exp(.12, .03)
         d[:len(skin)] += skin[:len(d)]
-        add(music, d, tt, .5, 0)
+        add(music, d, tt, .3, 0)
         tt += BAR / 2
 
 # ---- foley ----
@@ -116,7 +116,7 @@ for e in EV:
     if ty == 'line':
         sh = hp(noise(2.6), 3000) * np.sin(np.pi * np.clip(t_(2.6) / 2.6, 0, 1)) ** 2
         add(fx, norm(sh, .25).astype(np.float32), t, .35, 0)
-        add(fx, thump(.5, 55), t, .4, 0)
+        add(fx, thump(.5, 55), t, .22, 0)
     elif ty == 'whoosh':
         add(fx, whoosh(.9, .8), t, .5, 0)
     elif ty == 'clear':
@@ -128,12 +128,12 @@ for e in EV:
         d = 4.4; tt = t_(d)
         eng = lp(brown(d), 160) * (0.7 + 0.3 * np.sin(2 * np.pi * 17 * tt)) + .3 * lp(noise(d), 90)
         eng = norm(eng, .7) * np.clip(np.minimum(tt / .6, (d - tt) / .8), 0, 1)
-        add(fx, eng.astype(np.float32), t, .55, 0)
+        add(fx, hp(eng, 45).astype(np.float32), t, .28, 0)
     elif ty == 'water':
         d = 1.1; w = bp(noise(d), 300, 1100) * np.sin(np.pi * np.clip(t_(d) / d, 0, 1)) ** 2
         add(fx, norm(w, .35).astype(np.float32), t, .3, (e.get('n', 0) % 3 - 1) * .5)
     elif ty == 'road_on':
-        add(fx, thump(.9, 48), t, .6, 0)
+        add(fx, thump(.9, 48), t, .35, 0)
     elif ty == 'tick':
         add(fx, click(1.3 + .05 * e.get('n', 0), .6), t, .3, .3 * np.sin(e.get('n', 0)))
     elif ty == 'rise':
@@ -154,7 +154,16 @@ def duck(buf, a, b, depth=.08, ramp=.08):
 duck(music, 12.22, 12.5); duck(music, 24.42, 25.0)
 
 music = np.stack([compress(music[:, c], thr=.3, ratio=2.5) for c in (0, 1)], 1)   # sfx.compress is mono
+# keep 20-120 Hz about 3 dB under the rest (small speakers)
+music = np.stack([hp(music[:, c], 130, 2) for c in (0, 1)], 1)
+fx = fx - 0.6 * np.stack([lp(fx[:, c], 120, 2) for c in (0, 1)], 1)
 mix = music * .9 + fx * .8
+def _bal(x):
+    m = x.mean(1); lo = np.mean(sosfilt_(m, 'lo') ** 2); hi = np.mean(sosfilt_(m, 'hi') ** 2)
+    return 10 * np.log10(lo / hi + 1e-12)
+from scipy.signal import butter as _b, sosfilt as _sf
+def sosfilt_(m, k): return _sf(_b(4, [20, 120] if k == 'lo' else 120, 'band' if k == 'lo' else 'high', fs=SR, output='sos'), m)
+print('low-end vs rest: music %.1f dB, fx %.1f dB, mix %.1f dB' % (_bal(music), _bal(fx), _bal(mix)))
 mix = mix / max(np.abs(mix).max(), 1e-6) * .7
 mix = np.stack([limit(mix[:, c], .9) for c in (0, 1)], 1)
 os.makedirs(os.path.join(HERE, 'out'), exist_ok=True)
