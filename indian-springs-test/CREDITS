@@ -1,10 +1,17 @@
 Indian Springs Estates: build sequence (concept test)
 
-Layout
-  Indian Springs Estates master plan, White Township, Indiana County, PA (sheet dated Nov 3, 2026), supplied by the
-  user for this test. Building footprints, roads, basins, lots and the property line were traced approximately from
-  the PDF and placed by matching its aerial backdrop to USGS imagery. The proposed grading in the film is schematic
-  (generated, not the design grading on the sheet).
+Layout and grading
+  Indian Springs Estates master plan, White Township, Indiana County, PA (Nov 3, 2026), supplied by the user as a
+  DWG (NAD83 / Pennsylvania South, US ft) and a PDF. From the DWG: property line, building footprints, road
+  centrelines, lot lines and the proposed 2 ft / 10 ft contours (elevations from the sheet's contour labels; the
+  property line layer carried a -33,320 / -160 ft offset that was removed by matching it to the PDF). From the PDF
+  (traced by colour): paving areas, basins, lawn and open space, and the independent-living building.
+  DWG read with LibreDWG 0.14 (dwg2dxf, GPL-3.0, used as a tool only) and ezdxf (MIT); geometry with shapely (BSD)
+  and pyproj (MIT).
+
+Trees
+  Existing tree positions estimated from the canopy in the USGS imagery; street trees placed along the road
+  centrelines for illustration.
 
 Imagery
   USGS The National Map, "USGS Imagery Only" (basemap.nationalmap.gov), public domain. Fetched 2026-11-26
